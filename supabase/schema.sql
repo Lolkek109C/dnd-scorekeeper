@@ -16,6 +16,8 @@ create table if not exists public.profiles (
   role public.user_role not null default 'user',
   created_at timestamptz not null default now()
 );
+alter table public.profiles add column if not exists avatar_data text;
+alter table public.profiles add column if not exists bio text not null default '';
 create unique index if not exists profiles_nickname_unique on public.profiles (lower(nickname));
 
 create table if not exists public.games (
@@ -25,6 +27,7 @@ create table if not exists public.games (
   created_by uuid not null references public.profiles(id) on delete restrict,
   created_at timestamptz not null default now()
 );
+alter table public.games add column if not exists campaign_name text;
 
 create table if not exists public.ratings (
   id uuid primary key default gen_random_uuid(),
@@ -34,6 +37,7 @@ create table if not exists public.ratings (
   total integer not null check (total >= 0),
   created_at timestamptz not null default now()
 );
+create unique index if not exists ratings_one_review_per_user on public.ratings (game_id, author_id);
 
 -- Creates a profile after anonymous sign-in. Lolkek109C becomes the initial admin.
 create or replace function public.handle_new_user()
@@ -56,6 +60,17 @@ as $$ select exists(select 1 from public.profiles where id = auth.uid() and role
 create or replace function public.is_creator() returns boolean language sql stable security definer set search_path = public
 as $$ select exists(select 1 from public.profiles where id = auth.uid() and role in ('admin', 'master')) $$;
 
+create or replace function public.can_review_game(target_game_id uuid) returns boolean language sql stable security definer set search_path = public
+as $$ select exists(select 1 from public.games where id = target_game_id and created_by <> auth.uid()) $$;
+
+create or replace function public.keep_profile_role() returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() = old.id and not public.is_admin() then new.role := old.role; end if;
+  return new;
+end; $$;
+drop trigger if exists prevent_profile_role_change on public.profiles;
+create trigger prevent_profile_role_change before update on public.profiles for each row execute procedure public.keep_profile_role();
+
 alter table public.profiles enable row level security;
 alter table public.games enable row level security;
 alter table public.ratings enable row level security;
@@ -63,7 +78,8 @@ alter table public.ratings enable row level security;
 drop policy if exists "Authenticated users can view profiles" on public.profiles;
 create policy "Authenticated users can view profiles" on public.profiles for select to authenticated using (true);
 drop policy if exists "Admin can update user roles" on public.profiles;
-create policy "Admin can update user roles" on public.profiles for update to authenticated using (public.is_admin()) with check (public.is_admin());
+drop policy if exists "Users can update their profile" on public.profiles;
+create policy "Users can update their profile" on public.profiles for update to authenticated using (id = auth.uid() or public.is_admin()) with check (id = auth.uid() or public.is_admin());
 
 drop policy if exists "Authenticated users can view games" on public.games;
 create policy "Authenticated users can view games" on public.games for select to authenticated using (true);
@@ -73,6 +89,6 @@ create policy "Masters can create games" on public.games for insert to authentic
 drop policy if exists "Authenticated users can view ratings" on public.ratings;
 create policy "Authenticated users can view ratings" on public.ratings for select to authenticated using (true);
 drop policy if exists "Users can create their own ratings" on public.ratings;
-create policy "Users can create their own ratings" on public.ratings for insert to authenticated with check (author_id = auth.uid());
+create policy "Users can create their own ratings" on public.ratings for insert to authenticated with check (author_id = auth.uid() and public.can_review_game(game_id));
 
 drop table if exists public.quest_score_library;

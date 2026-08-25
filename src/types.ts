@@ -13,12 +13,15 @@ export interface Profile {
   id: string
   nickname: string
   role: Role
+  avatar_data: string | null
+  bio: string
 }
 
 export interface Game {
   id: string
   title: string
   type: GameType
+  campaign_name: string | null
   created_by: string
   created_at: string
 }
